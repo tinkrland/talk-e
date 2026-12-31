@@ -24,9 +24,6 @@ talk-e is not a chip fab or a telecom carrier. we white-label off-the-shelf indu
   * **on-card stk (sim toolkit) menu:** built-in applet allowing users to switch already-loaded profiles on any device (including iphones or basic phones) without needing an app.
 * **usb-c ccid smart card reader (bundled in pro kit):**
   * standard off-the-shelf usb-c smart card reader (~$2.20–$3.00 wholesale) that lets users plug the talk-e sim directly into a laptop to load/manage esims.
-* **skus & unit economics:**
-  * **talk-e card only ($25 / ₹2,099):** euicc card + quick-start guide (~$3.50 landed cogs -> ~85% gross margin).
-  * **talk-e pro kit ($39 / ₹3,299):** euicc card + usb-c reader + guide (~$6.50 landed cogs -> ~83% gross margin).
 
 ---
 
