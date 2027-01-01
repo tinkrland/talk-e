@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">talk-e</string>
+    <string name="sync_channel_name">phone link</string>
+    <string name="sync_channel_description">keeps the local bridge to your desktop running</string>
+</resources>
