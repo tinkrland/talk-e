@@ -43,6 +43,18 @@ struct bridge {
     jthrowable pending = nullptr;
 };
 
+/// lpac's apdu and http interfaces carry their own `userdata`, but the interface
+/// structs are `const` and shared, so the per-call bridge is parked here instead.
+/// lpac runs entirely on the calling thread, so one thread_local is enough.
+thread_local bridge *active = nullptr;
+
+/// sets `active` for the duration of one JNI call, and puts it back afterwards
+struct active_scope {
+    bridge *previous;
+    explicit active_scope(bridge *b) : previous(active) { active = b; }
+    ~active_scope() { active = previous; }
+};
+
 std::string utf8(JNIEnv *env, jstring value) {
     if (value == nullptr) {
         return std::string();
@@ -112,8 +124,11 @@ int apdu_connect(struct euicc_ctx *) {
 void apdu_disconnect(struct euicc_ctx *) {
 }
 
-int apdu_open_channel(struct euicc_ctx *ctx, const uint8_t *aid, uint8_t aid_len) {
-    auto *b = static_cast<bridge *>(ctx->apdu.userdata);
+int apdu_open_channel(struct euicc_ctx *, const uint8_t *aid, uint8_t aid_len) {
+    bridge *b = active;
+    if (b == nullptr) {
+        return -1;
+    }
     JNIEnv *env = b->env;
 
     jbyteArray array = env->NewByteArray(aid_len);
@@ -134,16 +149,22 @@ int apdu_open_channel(struct euicc_ctx *ctx, const uint8_t *aid, uint8_t aid_len
     return channel;
 }
 
-void apdu_close_channel(struct euicc_ctx *ctx, uint8_t channel) {
-    auto *b = static_cast<bridge *>(ctx->apdu.userdata);
+void apdu_close_channel(struct euicc_ctx *, uint8_t channel) {
+    bridge *b = active;
+    if (b == nullptr) {
+        return;
+    }
     b->env->CallVoidMethod(b->session, b->close_channel, static_cast<jint>(channel));
     if (b->env->ExceptionCheck()) {
         keep_pending(b);
     }
 }
 
-int apdu_transmit(struct euicc_ctx *ctx, uint8_t **rx, uint32_t *rx_len, const uint8_t *tx, uint32_t tx_len) {
-    auto *b = static_cast<bridge *>(ctx->apdu.userdata);
+int apdu_transmit(struct euicc_ctx *, uint8_t **rx, uint32_t *rx_len, const uint8_t *tx, uint32_t tx_len) {
+    bridge *b = active;
+    if (b == nullptr) {
+        return -1;
+    }
     JNIEnv *env = b->env;
 
     jbyteArray request = env->NewByteArray(tx_len);
@@ -189,9 +210,12 @@ const struct euicc_apdu_interface kApduInterface = {
 // ---------------------------------------------------------------------------
 // http interface
 
-int http_transmit(struct euicc_ctx *ctx, const char *url, uint32_t *rcode, uint8_t **rx, uint32_t *rx_len,
+int http_transmit(struct euicc_ctx *, const char *url, uint32_t *rcode, uint8_t **rx, uint32_t *rx_len,
                   const uint8_t *tx, uint32_t tx_len, const char **headers) {
-    auto *b = static_cast<bridge *>(ctx->http.userdata);
+    bridge *b = active;
+    if (b == nullptr) {
+        return -1;
+    }
     JNIEnv *env = b->env;
 
     jstring jurl = env->NewStringUTF(url);
@@ -293,11 +317,10 @@ const struct euicc_http_interface kHttpInterface = {
 // helpers
 
 bool start_card(bridge *b, struct euicc_ctx *ctx) {
+    (void)b;  // the callbacks reach it through `active`
     std::memset(ctx, 0, sizeof(*ctx));
     ctx->apdu.interface = &kApduInterface;
-    ctx->apdu.userdata = b;
     ctx->http.interface = &kHttpInterface;
-    ctx->http.userdata = b;
     return euicc_init(ctx) == 0;
 }
 
@@ -364,6 +387,7 @@ JNIEXPORT jstring JNICALL Java_com_talke_euicc_LpacNative_nativeChipInfo(JNIEnv 
         rethrow_pending(&b);
         return nullptr;
     }
+    active_scope scope(&b);
 
     struct euicc_ctx ctx;
     if (!start_card(&b, &ctx)) {
@@ -414,6 +438,7 @@ JNIEXPORT jstring JNICALL Java_com_talke_euicc_LpacNative_nativeProfileList(JNIE
         rethrow_pending(&b);
         return nullptr;
     }
+    active_scope scope(&b);
 
     struct euicc_ctx ctx;
     if (!start_card(&b, &ctx)) {
@@ -465,6 +490,7 @@ JNIEXPORT jstring JNICALL Java_com_talke_euicc_LpacNative_nativeProfileDownload(
         rethrow_pending(&b);
         return nullptr;
     }
+    active_scope scope(&b);
 
     const std::string code = utf8(env, activation_code);
     const std::string confirm = utf8(env, confirm_code);
@@ -533,6 +559,7 @@ JNIEXPORT jstring JNICALL Java_com_talke_euicc_LpacNative_nativeProfileEnable(JN
         rethrow_pending(&b);
         return nullptr;
     }
+    active_scope scope(&b);
 
     const std::string id = utf8(env, iccid);
     if (id.empty()) {
@@ -571,6 +598,7 @@ JNIEXPORT jstring JNICALL Java_com_talke_euicc_LpacNative_nativeProfileNickname(
         rethrow_pending(&b);
         return nullptr;
     }
+    active_scope scope(&b);
 
     const std::string id = utf8(env, iccid);
     const std::string name = utf8(env, nickname);
@@ -603,6 +631,7 @@ JNIEXPORT jstring JNICALL Java_com_talke_euicc_LpacNative_nativeProfileDelete(JN
         rethrow_pending(&b);
         return nullptr;
     }
+    active_scope scope(&b);
 
     const std::string id = utf8(env, iccid);
 
