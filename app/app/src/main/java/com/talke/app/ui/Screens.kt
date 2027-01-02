@@ -52,7 +52,8 @@ fun StatusScreen(state: UiState, model: TalkeViewModel, modifier: Modifier = Mod
             } else {
                 KeyValue("eid", card.eid)
                 KeyValue("profiles", state.profiles.size.toString())
-                KeyValue("nvram", "${card.usedNvramKb} / ${card.totalNvramKb} kb")
+                KeyValue("free memory", "${card.freeNvramKb} kb")
+                KeyValue("apps on card", card.installedApplications.toString())
                 KeyValue("lpac", model.readersBackendName())
             }
         }

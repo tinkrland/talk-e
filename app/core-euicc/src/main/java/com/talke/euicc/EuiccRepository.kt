@@ -18,6 +18,8 @@ class EuiccRepository(context: Context) {
     private val usbManager: UsbManager? =
         appContext.getSystemService(Context.USB_SERVICE) as? UsbManager
 
+    private val http: HttpTransport by lazy { OkHttpTransport() }
+
     val backend: LpaBackend = if (LpacNative.available) {
         JniLpa()
     } else {
@@ -70,15 +72,16 @@ class EuiccRepository(context: Context) {
     suspend fun delete(readerId: String, iccid: String): LpaResult<Unit> =
         onCard(readerId) { backend.delete(it, iccid) }
 
-    private suspend fun <T> onCard(readerId: String, block: (ApduTransport) -> T): LpaResult<T> =
+    private suspend fun <T> onCard(readerId: String, block: (LpacSession) -> T): LpaResult<T> =
         withContext(Dispatchers.IO) {
             val transport = try {
                 open(readerId)
             } catch (error: Throwable) {
                 return@withContext LpaResult.Failed(error.message ?: "could not open the reader", error)
             }
+            val session = LpacSession(transport, http)
             try {
-                LpaResult.Ok(block(transport))
+                LpaResult.Ok(block(session))
             } catch (error: Throwable) {
                 LpaResult.Failed(error.message ?: "the card operation failed", error)
             } finally {

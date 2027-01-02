@@ -10,9 +10,12 @@ import org.json.JSONObject
  * shim rather than compiled into the app: `System.loadLibrary` counts as dynamic
  * linking, and the ui stays free to be proprietary (spec section 1).
  *
- * the native side owns the es10x/es9p flow and calls back into [ApduBridge] for
- * every apdu, which is what lets the same code talk to the phone's sim slot or
- * to a usb-c reader.
+ * the native side owns the es10x/es9p flow and calls back into [LpacSession] for
+ * every apdu and every es9p post, which is what lets the same libeuicc talk to
+ * the phone's sim slot, a usb-c reader, and the sm-dp+ over okhttp.
+ *
+ * native failures arrive as IllegalStateException with a message written for a
+ * person; the repository turns that into [LpaResult.Failed].
  */
 object LpacNative {
     private val loadError: Throwable? = runCatching { System.loadLibrary("lpac_jni") }.exceptionOrNull()
@@ -20,37 +23,37 @@ object LpacNative {
     val available: Boolean get() = loadError == null
     val loadFailure: String? get() = loadError?.message
 
-    external fun version(): String
+    external fun nativeVersion(): String
 
-    /** json object with eid, freeNvram, totalNvram, sasAccreditation */
-    external fun chipInfo(apdu: ApduBridge): String
+    /** json object: eid, freeNvram, installedApplications, sasAccreditation, ... */
+    external fun nativeChipInfo(session: LpacSession): String
 
     /** json array of profile objects */
-    external fun profileList(apdu: ApduBridge): String
+    external fun nativeProfileList(session: LpacSession): String
 
-    external fun profileDownload(apdu: ApduBridge, activationCode: String, confirmCode: String?, nickname: String?): String
+    /** "" on success, the failing step and the card's own message otherwise */
+    external fun nativeProfileDownload(
+        session: LpacSession,
+        activationCode: String,
+        confirmCode: String?,
+        nickname: String?,
+    ): String
 
-    external fun profileEnable(apdu: ApduBridge, iccid: String, enable: Boolean): String
+    external fun nativeProfileEnable(session: LpacSession, iccid: String, enable: Boolean): String
 
-    external fun profileNickname(apdu: ApduBridge, iccid: String, nickname: String): String
+    external fun nativeProfileNickname(session: LpacSession, iccid: String, nickname: String): String
 
-    external fun profileDelete(apdu: ApduBridge, iccid: String): String
-}
-
-/** the only thing the native layer may call: one apdu in, one response out. */
-class ApduBridge(private val transport: ApduTransport) {
-    @Suppress("unused") // called from jni
-    fun transmit(command: ByteArray): ByteArray = transport.transmit(command)
+    external fun nativeProfileDelete(session: LpacSession, iccid: String): String
 }
 
 interface LpaBackend {
     val name: String
-    fun cardInfo(transport: ApduTransport): CardInfo
-    fun profiles(transport: ApduTransport): List<EuiccProfile>
-    fun download(transport: ApduTransport, activationCode: String, confirmCode: String?, nickname: String?)
-    fun setEnabled(transport: ApduTransport, iccid: String, enabled: Boolean)
-    fun rename(transport: ApduTransport, iccid: String, nickname: String)
-    fun delete(transport: ApduTransport, iccid: String)
+    fun cardInfo(session: LpacSession): CardInfo
+    fun profiles(session: LpacSession): List<EuiccProfile>
+    fun download(session: LpacSession, activationCode: String, confirmCode: String?, nickname: String?)
+    fun setEnabled(session: LpacSession, iccid: String, enabled: Boolean)
+    fun rename(session: LpacSession, iccid: String, nickname: String)
+    fun delete(session: LpacSession, iccid: String)
 }
 
 /** what runs when `liblpac_jni.so` was not built for this abi. */
@@ -58,76 +61,75 @@ class StubLpa(private val reason: String) : LpaBackend {
     override val name: String = "unavailable"
 
     private fun fail(): Nothing = throw LpaException(
-        "lpac is not built into this apk ($reason). see core-euicc/readme.md for the ndk build.",
+        "lpac is not built into this apk ($reason). see app/readme.md for the ndk build.",
     )
 
-    override fun cardInfo(transport: ApduTransport): CardInfo = fail()
-    override fun profiles(transport: ApduTransport): List<EuiccProfile> = fail()
-    override fun download(transport: ApduTransport, activationCode: String, confirmCode: String?, nickname: String?) = fail()
-    override fun setEnabled(transport: ApduTransport, iccid: String, enabled: Boolean) = fail()
-    override fun rename(transport: ApduTransport, iccid: String, nickname: String) = fail()
-    override fun delete(transport: ApduTransport, iccid: String) = fail()
+    override fun cardInfo(session: LpacSession): CardInfo = fail()
+    override fun profiles(session: LpacSession): List<EuiccProfile> = fail()
+    override fun download(session: LpacSession, activationCode: String, confirmCode: String?, nickname: String?) = fail()
+    override fun setEnabled(session: LpacSession, iccid: String, enabled: Boolean) = fail()
+    override fun rename(session: LpacSession, iccid: String, nickname: String) = fail()
+    override fun delete(session: LpacSession, iccid: String) = fail()
 }
 
 /** the real backend. */
 class JniLpa : LpaBackend {
     override val name: String = "lpac-jni"
 
-    override fun cardInfo(transport: ApduTransport): CardInfo {
-        val raw = LpacNative.chipInfo(ApduBridge(transport))
-        val json = JSONObject(raw)
+    override fun cardInfo(session: LpacSession): CardInfo {
+        val json = JSONObject(LpacNative.nativeChipInfo(session))
         return CardInfo(
             eid = json.optString("eid"),
-            freeNvramKb = json.optInt("freeNvram", 0),
-            totalNvramKb = json.optInt("totalNvram", 0),
+            freeNvramKb = json.optInt("freeNvram", 0) / 1024,
+            installedApplications = json.optInt("installedApplications", 0),
             sasAccreditation = json.optString("sasAccreditation").takeIf { it.isNotBlank() && it != "null" },
+            profileVersion = json.optString("profileVersion").takeIf { it.isNotBlank() && it != "null" },
+            firmwareVersion = json.optString("firmwareVersion").takeIf { it.isNotBlank() && it != "null" },
         )
     }
 
-    override fun profiles(transport: ApduTransport): List<EuiccProfile> {
-        val raw = LpacNative.profileList(ApduBridge(transport))
-        val array = JSONArray(raw)
+    override fun profiles(session: LpacSession): List<EuiccProfile> {
+        val array = JSONArray(LpacNative.nativeProfileList(session))
         return (0 until array.length()).map { index -> parseProfile(array.getJSONObject(index)) }
     }
 
+    /**
+     * lpac reports these as strings (`"enabled"`, `"operational"`), not numbers,
+     * because it goes through euicc_profilestate2str / euicc_profileclass2str.
+     */
     private fun parseProfile(json: JSONObject): EuiccProfile {
-        val state = json.optInt("profileState", 1)
-        val klass = when (json.optInt("profileClass", 2)) {
-            0 -> "test"
-            1 -> "provisioning"
-            else -> "operational"
-        }
+        val state = json.optString("profileState", "disabled")
+        val klass = json.optString("profileClass", "operational")
         return EuiccProfile(
             iccid = json.optString("iccid"),
             nickname = json.optString("nickname").takeIf { it.isNotBlank() && it != "null" },
             serviceProvider = json.optString("serviceProviderName").takeIf { it.isNotBlank() && it != "null" },
             profileName = json.optString("profileName").takeIf { it.isNotBlank() && it != "null" },
-            enabled = state == 0,
-            isTest = klass == "test",
-            profileClass = klass,
+            enabled = state.equals("enabled", ignoreCase = true),
+            isTest = klass.equals("test", ignoreCase = true),
+            profileClass = klass.ifBlank { "operational" },
         )
     }
 
-    override fun download(transport: ApduTransport, activationCode: String, confirmCode: String?, nickname: String?) {
-        val result = LpacNative.profileDownload(ApduBridge(transport), activationCode, confirmCode, nickname)
-        requireOk(result)
+    override fun download(session: LpacSession, activationCode: String, confirmCode: String?, nickname: String?) {
+        requireOk(LpacNative.nativeProfileDownload(session, activationCode, confirmCode, nickname))
     }
 
-    override fun setEnabled(transport: ApduTransport, iccid: String, enabled: Boolean) {
-        requireOk(LpacNative.profileEnable(ApduBridge(transport), iccid, enabled))
+    override fun setEnabled(session: LpacSession, iccid: String, enabled: Boolean) {
+        requireOk(LpacNative.nativeProfileEnable(session, iccid, enabled))
     }
 
-    override fun rename(transport: ApduTransport, iccid: String, nickname: String) {
-        requireOk(LpacNative.profileNickname(ApduBridge(transport), iccid, nickname))
+    override fun rename(session: LpacSession, iccid: String, nickname: String) {
+        requireOk(LpacNative.nativeProfileNickname(session, iccid, nickname))
     }
 
-    override fun delete(transport: ApduTransport, iccid: String) {
-        requireOk(LpacNative.profileDelete(ApduBridge(transport), iccid))
+    override fun delete(session: LpacSession, iccid: String) {
+        requireOk(LpacNative.nativeProfileDelete(session, iccid))
     }
 
     /** the native layer answers with an empty string on success, or the reason. */
     private fun requireOk(result: String) {
-        if (result.isNotBlank() && !result.startsWith("ok")) {
+        if (result.isNotBlank()) {
             throw LpaException(result.trim())
         }
     }

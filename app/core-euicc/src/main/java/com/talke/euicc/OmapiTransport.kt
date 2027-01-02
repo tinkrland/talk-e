@@ -5,6 +5,8 @@ import android.se.omapi.Channel
 import android.se.omapi.SEService
 import android.se.omapi.Session
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
@@ -16,19 +18,19 @@ import java.util.concurrent.TimeUnit
  */
 class OmapiTransport(
     private val context: Context,
-    private val aid: ByteArray = ISD_R_AID,
+    private val defaultAid: ByteArray = ISD_R_AID,
     private val timeoutSeconds: Long = 8,
 ) : ApduTransport {
 
     override val name: String = "omapi"
 
     private var service: SEService? = null
-    private var executor: java.util.concurrent.ExecutorService? = null
     private var session: Session? = null
     private var channel: Channel? = null
+    private var executor: ExecutorService? = null
 
     override fun transmit(command: ByteArray): ByteArray {
-        val open = channel ?: openChannel()
+        val open = channel ?: openChannel(defaultAid)
         return try {
             open.transmit(command)
         } catch (error: Exception) {
@@ -36,7 +38,16 @@ class OmapiTransport(
         }
     }
 
-    private fun openChannel(): Channel {
+    override fun openLogicalChannel(aid: ByteArray): Int {
+        val open = channel ?: openChannel(aid)
+        return runCatching { open.channelNumber }.getOrDefault(0)
+    }
+
+    override fun closeLogicalChannel(channelNumber: Int) {
+        // omapi owns the channel lifetime: it closes with the session
+    }
+
+    private fun openChannel(aid: ByteArray): Channel {
         val ready = service ?: connectService()
         val reader = ready.readers.firstOrNull()
             ?: throw LpaException("this phone reports no secure element readers")
@@ -61,10 +72,11 @@ class OmapiTransport(
         val latch = CountDownLatch(1)
         // SEService connects itself on construction; the listener fires when the
         // service is up. api 35 wants an executor for that callback.
-        val callbackExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        val callbackExecutor = Executors.newSingleThreadExecutor()
         val listener = SEService.OnConnectedListener { latch.countDown() }
         val seService = SEService(context, callbackExecutor, listener)
         executor = callbackExecutor
+
         if (!latch.await(timeoutSeconds, TimeUnit.SECONDS)) {
             throw LpaException("the secure element service did not come up in time")
         }

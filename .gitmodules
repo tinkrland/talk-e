@@ -1,0 +1,3 @@
+[submodule "app/third_party/lpac"]
+	path = app/third_party/lpac
+	url = https://github.com/estkme-group/lpac.git

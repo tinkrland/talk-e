@@ -62,6 +62,42 @@ class UsbCcidTransport(
         return parseResponse(buffer.copyOf(read))
     }
 
+    /**
+     * ccid has no logical channels, so this is the same two apdus lpac's own
+     * pc/sc driver sends: manage channel to get one, then select the aid with
+     * that channel in the CLA byte. a card that will not give a channel is
+     * addressed on the basic channel (0) instead.
+     */
+    override fun openLogicalChannel(aid: ByteArray): Int {
+        val manage = transmit(MANAGE_CHANNEL_OPEN)
+        if (manage.size < 3 || manage.statusWord() != 0x9000) return 0
+
+        val channel = manage[0].toInt() and 0x0F
+        if (channel == 0) return 0
+
+        val select = ByteArray(5 + aid.size)
+        select[0] = channel.toByte()
+        select[1] = 0xA4.toByte()
+        select[2] = 0x04
+        select[3] = 0x00
+        select[4] = aid.size.toByte()
+        aid.copyInto(select, 5)
+
+        val response = transmit(select)
+        if (!response.isSuccess()) {
+            closeLogicalChannel(channel)
+            return 0
+        }
+        return channel
+    }
+
+    override fun closeLogicalChannel(channel: Int) {
+        if (channel == 0) return
+        runCatching {
+            transmit(byteArrayOf(0x00, 0x70, 0x80.toByte(), channel.toByte(), 0x00))
+        }
+    }
+
     private fun open(): UsbDeviceConnection {
         val open = manager.openDevice(device)
             ?: throw LpaException("no permission to open this reader. grant it and try again.")
@@ -176,6 +212,8 @@ class UsbCcidTransport(
         private const val PC_TO_RDR_ICC_POWER_ON: Byte = 0x62
         private const val PC_TO_RDR_ICC_POWER_OFF: Byte = 0x63
         private const val PC_TO_RDR_XFR_BLOCK: Byte = 0x6F
+
+        private val MANAGE_CHANNEL_OPEN = byteArrayOf(0x00, 0x70, 0x00, 0x00, 0x01)
 
         /** every attached device that looks like a smart card reader. */
         fun findReaders(manager: UsbManager): List<UsbDevice> =

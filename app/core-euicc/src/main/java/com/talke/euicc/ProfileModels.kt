@@ -1,14 +1,19 @@
 package com.talke.euicc
 
-/** what the card reports about itself. */
+/**
+ * what the card reports about itself.
+ *
+ * an euicc will tell you how much non-volatile memory is *free* but not the
+ * total, so there is no honest percentage to draw.
+ */
 data class CardInfo(
     val eid: String,
     val freeNvramKb: Int,
-    val totalNvramKb: Int,
+    val installedApplications: Int,
     val sasAccreditation: String? = null,
-) {
-    val usedNvramKb: Int get() = (totalNvramKb - freeNvramKb).coerceAtLeast(0)
-}
+    val profileVersion: String? = null,
+    val firmwareVersion: String? = null,
+)
 
 /** one downloaded profile. `class` is reserved in kotlin, so it is profileClass. */
 data class EuiccProfile(
