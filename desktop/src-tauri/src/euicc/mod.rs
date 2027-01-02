@@ -7,7 +7,7 @@ pub mod pcsc;
 
 use std::sync::Arc;
 
-pub use error::{EuiccError, EuiccResult};
+pub use error::EuiccResult;
 pub use lpac::{CardInfo, LpacBackend, ProfileInfo};
 pub use pcsc::ReaderInfo;
 

@@ -49,16 +49,16 @@ pub fn run() {
                         let state = boot_handle.state::<AppState>();
                         state.park_mdns(daemon);
                     }
-                    Err(e) => bridge.sink.log(&format!("could not advertise on mdns: {e}")),
+                    Err(e) => bridge.log(&format!("could not advertise on mdns: {e}")),
                 },
-                Err(e) => bridge.sink.log(&format!("phone link did not start: {e}")),
+                Err(e) => bridge.log(&format!("phone link did not start: {e}")),
             }
             match bridge::discovery::browse(bridge.clone()) {
                 Ok(daemon) => {
                     let state = boot_handle.state::<AppState>();
                     state.park_mdns(daemon);
                 }
-                Err(e) => bridge.sink.log(&format!("could not browse for phones: {e}")),
+                Err(e) => bridge.log(&format!("could not browse for phones: {e}")),
             }
         });
 

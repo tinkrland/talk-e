@@ -121,6 +121,11 @@ impl Bridge {
         })
     }
 
+    /// write a line to the ui's link log
+    pub fn log(&self, message: &str) {
+        self.sink.log(message);
+    }
+
     pub fn device_id(&self) -> &str {
         &self.device_id
     }
