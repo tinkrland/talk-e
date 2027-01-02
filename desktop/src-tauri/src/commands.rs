@@ -190,20 +190,30 @@ pub fn settings_set(state: State<'_, AppState>, settings: Settings) -> Result<Se
     state.settings.set(settings)
 }
 
-/// accept what people actually paste: a bare matching id, an `LPA:1$...` code,
-/// or the whole qr payload.
+/// accept what people actually paste: a full `LPA:1$...` code, the same code
+/// with the `LPA:` prefix dropped, or a bare `sm-dp+$matching-id` pair.
 fn normalize_activation_code(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Err("paste the activation code from your carrier email".to_string());
     }
-    if trimmed.contains('$') {
-        return Ok(trimmed.to_string());
-    }
-    if trimmed.starts_with("http") {
+    if trimmed.to_lowercase().starts_with("http") {
         return Err("that is a link, not an activation code. look for the LPA:1$ string".to_string());
     }
-    Ok(format!("LPA:1${trimmed}"))
+    if trimmed.to_uppercase().starts_with("LPA:") {
+        return Ok(trimmed.to_string());
+    }
+
+    let parts: Vec<&str> = trimmed.split('$').collect();
+    // "1$sm-dp$matching-id": the version is there, only the scheme is missing
+    if parts.len() >= 3 && !parts[0].is_empty() && parts[0].chars().all(|c| c.is_ascii_digit()) {
+        return Ok(format!("LPA:{trimmed}"));
+    }
+    // "sm-dp$matching-id": no version either, so assume the current one
+    if parts.len() >= 2 && !parts[0].is_empty() && !parts[1].is_empty() {
+        return Ok(format!("LPA:1${trimmed}"));
+    }
+    Err("an activation code needs an sm-dp+ address and a matching id".to_string())
 }
 
 #[cfg(test)]
@@ -222,6 +232,19 @@ mod tests {
             normalize_activation_code(" sm-dp.tello.com$ABC-123 ").unwrap(),
             "LPA:1$sm-dp.tello.com$ABC-123"
         );
+    }
+
+    #[test]
+    fn adds_the_scheme_when_the_version_is_already_there() {
+        assert_eq!(
+            normalize_activation_code("1$sm-dp.tello.com$ABC-123").unwrap(),
+            "LPA:1$sm-dp.tello.com$ABC-123"
+        );
+    }
+
+    #[test]
+    fn refuses_a_lone_matching_id() {
+        assert!(normalize_activation_code("ABC-123").is_err());
     }
 
     #[test]
