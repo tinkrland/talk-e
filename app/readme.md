@@ -87,7 +87,7 @@ cd app && ./gradlew :app:assembleDebug
 
 `core-euicc/build.gradle.kts` only switches on the cmake build when `third_party/lpac/euicc/euicc.h` exists, so a clone without the submodule still assembles and the app reports `lpac is not built into this apk` instead of failing to link.
 
-needs ndk `27.2.12479018` and cmake `3.22.1` (both declared in the module). the first configure downloads cjson through lpac's `FetchContent`, so the build machine needs network once.
+needs ndk `27.2.12479018` and cmake `3.31.0` (both declared in the module; lpac wants cmake 3.23 or newer, and the sdk only ships 3.22.1 as the old default). the first configure downloads cjson through lpac's `FetchContent`, so the build machine needs network once.
 
 ### the isd-r aid
 
