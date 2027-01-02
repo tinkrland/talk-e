@@ -95,8 +95,8 @@ needs ndk `27.2.12479018` and cmake `3.31.0` (both declared in the module; lpac 
 
 ## state of the build
 
-- `./gradlew :app:assembleDebug` passes on api 35 / minSdk 28. that covers all four modules and the compose ui.
-- the jni shim compiles and links against a real `libeuicc` (checked with a host cmake build of `lpac_jni.cpp` against lpac v2.3.0, on a linux box with jdk 17).
+- `./gradlew :app:assembleDebug` passes on api 35 / minSdk 28, **with the native library built**: `liblpac_jni.so` comes out for arm64-v8a, armeabi-v7a and x86_64 and lands in the apk (542 KB for arm64), with all seven `Java_com_talke_euicc_LpacNative_*` entry points exported. debug apk is 71 MB, nothing stripped.
+- that build ran on a clean linux vm via `tools/ci.sh`, which installs the jdk, sdk, ndk and cmake, pulls the submodule, and assembles. it is the exact recipe, not a description of one.
 - not run on a device yet, and no card has been written. nothing here has touched a real euicc.
 - the desktop half of the link has not been paired against this build either; both sides speak the same envelope and the same frame format, but that has only been unit tested on the rust side.
 
