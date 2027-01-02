@@ -54,22 +54,50 @@ minSdk is 28 because chacha20-poly1305 is a platform cipher from api 28. x25519 
 
 debug builds cannot write to the card unless the debug certificate's digest is also burned in, which is why `applicationIdSuffix = ".debug"` exists: two installs, two digests.
 
-## the lpac build
+## the lpac engine
 
-`LpacNative` loads `liblpac_jni.so`. the native side is a small jni wrapper around `libeuicc` that implements lpac's apdu callback by calling `ApduBridge.transmit` back into kotlin, so the same lpac code path works over omapi and over a usb-c reader.
+`core-euicc/src/main/cpp/lpac_jni.cpp` is the jni shim around libeuicc. it is linked, not compiled in: lpac is lgpl-2.1 and `System.loadLibrary` is dynamic linking, so the ui stays free to be proprietary (spec section 1).
 
-that wrapper is **not written yet** and is the main piece of milestone 2:
+lpac asks its host for exactly two things, and both are kotlin:
 
-- vendor `lpac` (lgpl-2.1) as a git submodule or a prebuilt `.so` per abi
-- add `externalNativeBuild { cmake { path = "src/main/cpp/CMakeLists.txt" } }`
-- expose the six functions declared in `LpacNative`
+| lpac wants | talk-e gives it |
+| --- | --- |
+| `euicc_apdu_interface` (connect, channel, transmit) | `LpacSession` -> `ApduTransport` (omapi or usb ccid) |
+| `euicc_http_interface` (one post per es9p step) | `LpacSession` -> `HttpTransport` (okhttp) |
 
-until then `EuiccRepository` falls back to `StubLpa`, which fails every card call with the reason, so the ui is honest instead of broken.
+that is why there is no libcurl and no pcsc driver in the apk: the sm-dp+ traffic goes out through the same http client the rest of the app uses, and the card traffic goes out through whichever reader the user picked.
+
+what the shim does:
+
+- `nativeChipInfo` — `es10c_get_eid` plus `es10c_ex_get_euiccinfo2` (free nvram, installed apps, sas accreditation), as json.
+- `nativeProfileList` — `es10c_get_profiles_info`, as json. note lpac reports `profileState` and `profileClass` as **strings** (`"enabled"`, `"operational"`), not numbers.
+- `nativeProfileDownload` — the sgp.22 sequence: `es10b_get_euicc_challenge_and_info` -> `es9p_initiate_authentication` -> `es10b_authenticate_server` -> `es9p_authenticate_client` -> `es9p_get_bound_profile_package` -> `es10b_load_bound_profile_package`, with `es9p_cancel_session` on any failure so a half-open session does not hold the card.
+- `nativeProfileEnable` / `nativeProfileNickname` / `nativeProfileDelete` — the es10c calls, with `refreshFlag = 1` so the card runs its refresh procedure.
+
+failures arrive in kotlin as `IllegalStateException` carrying the step name and the card's own `status.message`; the repository turns that into `LpaResult.Failed` and the ui shows it as-is.
+
+### building it
+
+lpac is a git submodule at `app/third_party/lpac`:
+
+```
+git submodule update --init app/third_party/lpac
+cd app && ./gradlew :app:assembleDebug
+```
+
+`core-euicc/build.gradle.kts` only switches on the cmake build when `third_party/lpac/euicc/euicc.h` exists, so a clone without the submodule still assembles and the app reports `lpac is not built into this apk` instead of failing to link.
+
+needs ndk `27.2.12479018` and cmake `3.22.1` (both declared in the module). the first configure downloads cjson through lpac's `FetchContent`, so the build machine needs network once.
+
+### the isd-r aid
+
+`ISD_R_AID` in `ApduTransport.kt` is `A0 00 00 05 59 10 10 FF FF FF FF 89 00 00 01 00`, taken from lpac's `euicc.c`. the zeros variant that appears in older gsma test material is not what real cards answer, and selecting it is the fastest way to get a silent failure.
 
 ## state of the build
 
-- `./gradlew :app:assembleDebug` passes on api 35 / minSdk 28 (a 63 MB debug apk, nothing stripped). that covers all four modules and the compose ui.
-- not run on a device yet, and no card has been written. the lpac jni wrapper is the next piece of milestone 2.
+- `./gradlew :app:assembleDebug` passes on api 35 / minSdk 28. that covers all four modules and the compose ui.
+- the jni shim compiles and links against a real `libeuicc` (checked with a host cmake build of `lpac_jni.cpp` against lpac v2.3.0, on a linux box with jdk 17).
+- not run on a device yet, and no card has been written. nothing here has touched a real euicc.
 - the desktop half of the link has not been paired against this build either; both sides speak the same envelope and the same frame format, but that has only been unit tested on the rust side.
 
 known gaps:

@@ -11,10 +11,11 @@ use serde::Serialize;
 
 use super::error::{EuiccError, EuiccResult};
 
-/// the isd-r application id. every gsma compliant euicc answers it, which is
-/// how we tell a talk-e card apart from an old bank card left in the reader.
+/// the isd-r application id, byte for byte the one lpac uses (`euicc.c`). every
+/// gsma compliant euicc answers it, which is how we tell a talk-e card apart
+/// from an old bank card left in the reader.
 const ISD_R_AID: [u8; 16] = [
-    0xa0, 0x00, 0x00, 0x05, 0x59, 0x10, 0x10, 0x00, 0x00, 0x00, 0x00, 0x89, 0x00, 0x00, 0x00, 0x00,
+    0xa0, 0x00, 0x00, 0x05, 0x59, 0x10, 0x10, 0xff, 0xff, 0xff, 0xff, 0x89, 0x00, 0x00, 0x01, 0x00,
 ];
 
 #[derive(Debug, Clone, Serialize)]

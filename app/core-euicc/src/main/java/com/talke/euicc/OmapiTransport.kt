@@ -27,6 +27,7 @@ class OmapiTransport(
     private var service: SEService? = null
     private var session: Session? = null
     private var channel: Channel? = null
+    private var handle: Int = 0
     private var executor: ExecutorService? = null
 
     override fun transmit(command: ByteArray): ByteArray {
@@ -38,9 +39,18 @@ class OmapiTransport(
         }
     }
 
+    /**
+     * omapi does not expose the channel number (`Channel.getChannelNumber` is
+     * hidden), so this returns a small handle instead. lpac puts it in the low
+     * nibble of the CLA byte, which the secure element service replaces with
+     * the real channel before the apdu reaches the card, so the value only has
+     * to be stable and under 16.
+     */
     override fun openLogicalChannel(aid: ByteArray): Int {
-        val open = channel ?: openChannel(aid)
-        return runCatching { open.channelNumber }.getOrDefault(0)
+        if (channel == null) {
+            openChannel(aid)
+        }
+        return handle
     }
 
     override fun closeLogicalChannel(channelNumber: Int) {
@@ -65,6 +75,7 @@ class OmapiTransport(
         } ?: throw LpaException("no logical channel was opened")
 
         channel = openedChannel
+        handle = (handle % 15) + 1
         return openedChannel
     }
 

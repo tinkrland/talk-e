@@ -63,11 +63,14 @@ the ffi route (`bindgen` against `libeuicc`) is the intended end state, and the 
 done and tested:
 
 - `core/` — 27 unit tests (`cd core && cargo test`), covering the envelope wire shape against the spec example, otp scoring, mmi strings and the pairing/frame crypto.
+- `src-tauri/` — `cargo check --all-targets`, `cargo build` and `cargo test --lib` all pass against tauri 2, pcsc, mdns-sd and tokio-tungstenite, on linux with `libwebkit2gtk-4.1-dev` (8 more tests: lpac output parsing, activation-code normalisation).
 - ui — `npm run build` passes (`tsc --noEmit` plus a vite build).
 
-written but not yet compiled or run here (this sandbox has no webkit/gtk, no rust target for tauri, and no smart card reader):
+not done yet:
 
-- `src-tauri/` — the pc/sc and mdns code was typechecked in isolation against the real `pcsc` and `mdns-sd` crates, but the tauri wiring (`lib.rs`, `commands.rs`, `state.rs`) has only been reviewed, not built. first run on a real machine is milestone 1.
+- nothing has touched a real card or a real phone. no reader, no euicc, no android device was involved in any of the above.
+- `npm run tauri:build` (the bundler) has not been run, only `cargo build`. expect first-run papercuts in the bundle config, not in the code.
+- the pairing flow is typed, not scanned: the qr payload is shown as text.
 
 known gaps:
 
