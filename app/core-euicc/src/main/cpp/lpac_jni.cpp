@@ -19,6 +19,9 @@
 #include <string>
 #include <vector>
 
+// lpac's headers are plain C with no `extern "C"` guards, so they have to be
+// included as C here or every symbol comes out mangled and the .so fails to link.
+extern "C" {
 #include <cjson-ext/cJSON_ex.h>
 
 #include <euicc/es10a.h>
@@ -28,6 +31,7 @@
 #include <euicc/es9p.h>
 #include <euicc/euicc.h>
 #include <euicc/tostr.h>
+}
 
 namespace {
 
